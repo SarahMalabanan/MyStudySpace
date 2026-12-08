@@ -1,4 +1,3 @@
-
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -28,7 +27,8 @@
     <section class="panel denied-panel" id="denied" hidden>
       <h1>Staff access only</h1>
       <p id="denied-text"></p>
-      <a class="btn inline" id="denied-login" href="accounts2/login.html" hidden>
+      <a class="btn inline" id="denied-login"
+         href="accounts2/login.html" hidden>
         Log in
       </a>
     </section>
@@ -41,7 +41,8 @@
 
         <div class="sidebar-heading">NAVIGATION</div>
 
-        <nav class="sidebar-nav tabs" role="tablist" aria-label="Staff navigation">
+        <nav class="sidebar-nav tabs" role="tablist"
+             aria-label="Staff navigation">
 
           <button type="button" data-tab="overview"
                   role="tab" aria-selected="true">
@@ -65,7 +66,8 @@
 
         <div class="sidebar-heading other-heading">OTHER FEATURES</div>
 
-        <nav class="sidebar-nav tabs" aria-label="Additional staff features">
+        <nav class="sidebar-nav tabs"
+             aria-label="Additional staff features">
 
           <button type="button" data-tab="reservations"
                   role="tab" aria-selected="false">
@@ -108,7 +110,8 @@
           </div>
         </div>
 
-        <p class="msg" id="admin-msg" role="status" aria-live="polite"></p>
+        <p class="msg" id="admin-msg"
+           role="status" aria-live="polite"></p>
 
         <!-- OVERVIEW -->
         <section class="dashboard-section" id="tab-overview">
@@ -179,6 +182,7 @@
 
           <div class="content-card">
             <h3>Usual Weekly Schedule</h3>
+
             <p class="note">
               Students can only reserve rooms during the library's operating
               hours. "Closes" is the latest a reservation can end.
@@ -205,12 +209,14 @@
 
           <div class="content-card">
             <h3>Special Days</h3>
+
             <p class="note">
               Set different hours for holidays, exam periods, or other
               dates that differ from the usual schedule.
             </p>
 
             <div class="special-day-form">
+
               <div>
                 <label for="sd-date">Date</label>
                 <input type="date" id="sd-date">
@@ -231,6 +237,7 @@
                 <input type="text" id="sd-note" maxlength="60"
                        placeholder="Holiday, finals week...">
               </div>
+
             </div>
 
             <label class="check">
@@ -269,6 +276,7 @@
 
           <div class="content-card">
             <h3>Study Rooms</h3>
+
             <p class="note">
               Edit room details, accessories, and pictures, or mark a room
               unavailable so students cannot book it. Existing reservations
@@ -295,26 +303,97 @@
 
         </section>
 
-        <!-- RESERVATIONS PLACEHOLDER -->
+        <!-- ==========================================
+             SPRINT 3 - DELALI DOE
+             Story 5: Staff Monitor Check-Ins
+             Story 6: Staff Monitor No-Show
+             ========================================== -->
+
         <section class="dashboard-section" id="tab-reservations" hidden>
 
           <div class="page-heading">
             <h2>Reservations</h2>
-            <p>View and manage student study-room reservations.</p>
+            <p>Monitor student check-ins and manage no-show reservations.</p>
           </div>
 
-          <div class="placeholder-card">
-            <div class="placeholder-icon">▣</div>
-            <h3>Reservation Management</h3>
-            <p>
-              This section will allow staff to view upcoming reservations,
-              search reservation records, and assist students with
-              reservation issues.
+          <div class="content-card">
+
+            <h3>Check-In and No-Show Monitoring</h3>
+
+            <p class="note">
+              View student check-in records and release eligible
+              no-show reservations so other students can book
+              available rooms.
             </p>
-            <span class="coming-soon">Coming Soon</span>
+
+            <!-- Monitoring Controls -->
+            <div class="row">
+
+              <div>
+                <label for="monitor-filter">Reservation Status</label>
+
+                <select id="monitor-filter">
+                  <option value="all">All Reservations</option>
+                  <option value="checked_in">Checked In</option>
+                  <option value="pending">Awaiting Check-In</option>
+                  <option value="eligible">Missed Check-In</option>
+                  <option value="no_show">No-Show / Released</option>
+                  <option value="upcoming">Upcoming</option>
+                  <option value="cancelled">Cancelled</option>
+                  <option value="completed">Completed</option>
+                </select>
+              </div>
+
+              <div>
+                <button type="button"
+                        class="btn inline"
+                        id="monitor-refresh">
+                  Refresh Reservations
+                </button>
+              </div>
+
+            </div>
+
+            <p class="msg" id="monitor-msg"
+               role="status" aria-live="polite"></p>
+
+            <!-- Reservation Monitoring Table -->
+            <div class="table-wrap">
+              <table class="data">
+
+                <thead>
+                  <tr>
+                    <th scope="col">Reservation ID</th>
+                    <th scope="col">Room</th>
+                    <th scope="col">Library</th>
+                    <th scope="col">Start Time</th>
+                    <th scope="col">End Time</th>
+                    <th scope="col">Check-In Time</th>
+                    <th scope="col">Status</th>
+                    <th scope="col">Actions</th>
+                  </tr>
+                </thead>
+
+                <tbody id="monitor-body">
+                  <tr>
+                    <td colspan="8">Loading reservations...</td>
+                  </tr>
+                </tbody>
+
+              </table>
+            </div>
+
+            <p class="note">
+              Reservations may be released after the check-in
+              deadline has passed if the student has not checked in.
+              Checked-in reservations cannot be released as no-shows.
+            </p>
+
           </div>
 
         </section>
+
+        <!-- END SPRINT 3 - DELALI DOE -->
 
         <!-- STAFF TOOLS PLACEHOLDER -->
         <section class="dashboard-section" id="tab-staff" hidden>
@@ -327,10 +406,12 @@
           <div class="placeholder-card">
             <div class="placeholder-icon">♙</div>
             <h3>Staff Management</h3>
+
             <p>
               This section will provide tools for managing staff accounts,
               permissions, and other administrative responsibilities.
             </p>
+
             <span class="coming-soon">Coming Soon</span>
           </div>
 
@@ -338,6 +419,7 @@
 
         <!-- SETTINGS PLACEHOLDER -->
         <section class="dashboard-section" id="tab-settings" hidden>
+
           <div class="page-heading">
             <h2>Settings</h2>
             <p>Manage your staff account and dashboard preferences.</p>
@@ -346,10 +428,12 @@
           <div class="placeholder-card">
             <div class="placeholder-icon">⚙</div>
             <h3>Account Settings</h3>
+
             <p>
               This section will provide staff account information,
               password management, and dashboard preferences.
             </p>
+
             <span class="coming-soon">Coming Soon</span>
 
             <button
@@ -358,7 +442,7 @@
               id="admin-logout"
               style="width: auto;"
             >
-                Log Out
+              Log Out
             </button>
           </div>
 
@@ -388,16 +472,20 @@
 
       <fieldset>
         <legend>Accessories</legend>
+
         <div class="choices">
           <label class="check">
             <input type="checkbox" id="e-whiteboard"> Whiteboard
           </label>
+
           <label class="check">
             <input type="checkbox" id="e-tv"> TV
           </label>
+
           <label class="check">
             <input type="checkbox" id="e-window"> Window
           </label>
+
           <label class="check">
             <input type="checkbox" id="e-outlet"> Outlet
           </label>
@@ -405,13 +493,16 @@
       </fieldset>
 
       <label for="e-status">Availability</label>
+
       <select id="e-status">
         <option value="active">Available for booking</option>
         <option value="inactive">Unavailable (hidden from students)</option>
       </select>
 
       <label for="e-photo">Room Picture</label>
+
       <div id="e-preview"></div>
+
       <input type="file" id="e-photo"
              accept="image/jpeg,image/png,image/webp">
 
@@ -423,9 +514,14 @@
       <p class="msg" id="e-msg" role="alert"></p>
 
       <div class="actions">
-        <button type="button" class="btn inline" id="e-save">Save</button>
+        <button type="button" class="btn inline" id="e-save">
+          Save
+        </button>
+
         <button type="button" class="btn secondary inline"
-                id="e-cancel">Cancel</button>
+                id="e-cancel">
+          Cancel
+        </button>
       </div>
 
     </form>
