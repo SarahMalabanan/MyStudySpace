@@ -79,6 +79,12 @@
             Staff Tools
           </button>
 
+          <button type="button" data-tab="occupancy"
+              role="tab" aria-selected="false">
+            <span class="nav-icon">⚠</span>
+            Occupancy Reports
+          </button>
+
           <button type="button" data-tab="settings"
                   role="tab" aria-selected="false">
             <span class="nav-icon">⚙</span>
@@ -335,6 +341,58 @@
           </div>
 
         </section>
+
+        <!-- OCCUPANCY REPORTS -->
+<section class="dashboard-section" id="tab-occupancy" hidden>
+
+  <div class="page-heading">
+    <h2>Occupancy Reports</h2>
+    <p>Review rooms reported as occupied by students after checking in.</p>
+    <div id="occupancy-report-message" hidden></div>
+  </div>
+
+  <div class="content-card">
+    <h3>Pending Reports</h3>
+    <p class="note">
+      Review the reported rooms and mark each report as resolved once addressed.
+    </p>
+
+    <div class="table-wrap">
+      <table class="data">
+        <thead>
+          <tr>
+            <th>Room Code</th>
+            <th>Room Name</th>
+            <th>Library</th>
+            <th>Floor</th>
+            <th>Reported At</th>
+            <th>Status</th>
+            <th>Action</th>
+          </tr>
+        </thead>
+        <tbody id="occupancy-reports-body">
+          <tr>
+            <td colspan="7">Loading reports...</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div id="occupancy-confirmation" class="occupancy-confirmation" hidden>
+  <p>Are you sure you want to mark this occupancy report as resolved?</p>
+
+  <div class="confirmation-actions">
+    <button type="button" id="cancel-resolve" class="btn btn-secondary">
+      Cancel
+    </button>
+
+    <button type="button" id="confirm-resolve" class="btn btn-primary">
+      Mark Resolved
+    </button>
+  </div>
+</div>
+</section>
 
         <!-- SETTINGS PLACEHOLDER -->
         <section class="dashboard-section" id="tab-settings" hidden>
