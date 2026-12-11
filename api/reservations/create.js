@@ -7,8 +7,29 @@ require("dotenv").config({ path: ".env.local" });
 
 const pool = require("../../lib/db");
 
-// Email helpers (Resend): confirmation now, reminder 30 minutes before start.
-const { sendConfirmationEmail, scheduleReminderEmail } = require("../../lib/email");
+// Notifications are OPTIONAL. If a package (resend, luxon, twilio) isn't
+// installed or an API key is missing, the require below fails. Catching it
+// here means availability checks and bookings keep working instead of the
+// whole endpoint crashing with "A server error has occurred".
+let emailHelpers = null;
+let smsHelpers = null;
+
+try {
+  // Email (Resend): confirmation now, reminder 30 minutes before start.
+  emailHelpers = require("../../lib/email");
+} catch (error) {
+  console.error("Email notifications disabled:", error.message);
+}
+
+try {
+  // Text messages (Twilio): confirmation now, reminder 30 minutes before start.
+  smsHelpers = require("../../lib/sms");
+} catch (error) {
+  console.error("Text notifications disabled:", error.message);
+}
+
+// Without the SMS helper the phone number is accepted as typed.
+const normalizePhone = smsHelpers ? smsHelpers.normalizePhone : (phone) => phone;
 
 // Per-library, per-day operating hours (enforced here as well as in the browser).
 const { getHoursForDate, isClosedAllDay, formatHour } = require("../../lib/libraryHours");
@@ -23,27 +44,20 @@ function floorName(floor) {
   return names[floor] || `Floor ${floor}`;
 }
 
-function decimalToTime(value) {
-  const hour = Math.floor(value);
+// Booking times are sent as MINUTES since midnight (11:30 AM = 690), so
+// reservations can start on the half hour. Keep these in sync with reserve.js.
+const SLOT_MINUTES = 30;   // start/end times must fall on 30-minute marks
+// Only 1-hour or 2-hour reservations are allowed (no 1.5 hours).
+const ALLOWED_DURATIONS = [60, 120];
 
-  const minutes =
-    value % 1 === 0.5
-      ? "30"
-      : "00";
-
-  return `${String(hour).padStart(2, "0")}:${minutes}:00`;
+// ('2026-11-20', 690) -> '2026-11-20 11:30:00'
+function toSqlDateTime(date, totalMinutes) {
+  const hh = String(Math.floor(totalMinutes / 60)).padStart(2, "0");
+  const mm = String(totalMinutes % 60).padStart(2, "0");
+  return `${date} ${hh}:${mm}:00`;
 }
 
-function isValidTimeSlot(value) {
-  return (
-    Number.isFinite(value) &&
-    value >= 0 &&
-    value <= 24 &&
-    (Number.isInteger(value) || value % 1 === 0.5)
-  );
-}
-
-// Get the current date and hour in the library's local timezone.
+// Get the current date, hour and minute in the library's local timezone.
 function getLocalDateTime() {
   const parts = new Intl.DateTimeFormat("en-US", {
     timeZone: "America/New_York",
@@ -51,6 +65,7 @@ function getLocalDateTime() {
     month: "2-digit",
     day: "2-digit",
     hour: "2-digit",
+    minute: "2-digit",
     hourCycle: "h23"
   }).formatToParts(new Date());
 
@@ -60,7 +75,8 @@ function getLocalDateTime() {
 
   return {
     date: `${values.year}-${values.month}-${values.day}`,
-    hour: Number(values.hour)
+    hour: Number(values.hour),
+    minute: Number(values.minute)
   };
 }
 
@@ -72,14 +88,17 @@ module.exports = async function handler(req, res) {
     try {
       const { date, start, end } = req.query;
 
-      const startHour = Number(start);
-      const endHour = Number(end);
+      // start/end are minutes since midnight.
+      const startMinutes = Number(start);
+      const endMinutes = Number(end);
 
       if (
         !/^\d{4}-\d{2}-\d{2}$/.test(date || '') ||
-        !isValidTimeSlot(startHour) ||
-        !isValidTimeSlot(endHour) ||
-        endHour <= startHour
+        !Number.isInteger(startMinutes) ||
+        !Number.isInteger(endMinutes) ||
+        startMinutes < 0 ||
+        endMinutes > 1440 ||
+        endMinutes <= startMinutes
       ) {
         return sendResponse(res, 400, {
           success: false,
@@ -87,11 +106,8 @@ module.exports = async function handler(req, res) {
         });
       }
 
-      const startTime =
-  `${date} ${decimalToTime(startHour)}`;
-
-const endTime =
-  `${date} ${decimalToTime(endHour)}`;
+      const startTime = toSqlDateTime(date, startMinutes);
+      const endTime = toSqlDateTime(date, endMinutes);
 
       const [rows] = await pool.query(
         `SELECT DISTINCT room_id
@@ -173,6 +189,15 @@ const endTime =
     });
   }
 
+  // Texts need the number in international format (+12015550123), so make
+  // sure what the guest typed can be converted before accepting it.
+  if (guestPhone && !normalizePhone(guestPhone)) {
+    return sendResponse(res, 400, {
+      success: false,
+      message: "Please enter a valid phone number with area code (outside the US, start with + and the country code)."
+    });
+  }
+
   // Validate room ID.
   if (!Number.isSafeInteger(roomId) || roomId <= 0) {
     return sendResponse(res, 400, {
@@ -206,23 +231,25 @@ const endTime =
     });
   }
 
-  // Validate reservation hours (general rules).
-  // The library-specific opening/closing hours are checked below, once we
-  // know which library the room belongs to.
-  const startHour = Number(start);
-  const endHour = Number(end);
+  // Validate reservation times (general rules). start/end are minutes
+  // since midnight. The library-specific opening/closing hours are checked
+  // below, once we know which library the room belongs to.
+  const startMinutes = Number(start);
+  const endMinutes = Number(end);
 
   if (
-    !isValidTimeSlot(startHour) ||
-    !isValidTimeSlot(endHour) ||
-    startHour < 0 ||
-    endHour > 24 ||
-    endHour <= startHour ||
-    endHour - startHour > 2
+    !Number.isInteger(startMinutes) ||
+    !Number.isInteger(endMinutes) ||
+    startMinutes < 0 ||
+    endMinutes > 1440 ||
+    endMinutes <= startMinutes ||
+    startMinutes % SLOT_MINUTES !== 0 ||
+    endMinutes % SLOT_MINUTES !== 0 ||
+    !ALLOWED_DURATIONS.includes(endMinutes - startMinutes)
   ) {
     return sendResponse(res, 400, {
       success: false,
-      message: "Invalid reservation time. Reservations must be between 1 and 2 hours."
+      message: "Invalid reservation time. Reservations must be exactly 1 or 2 hours and start on the hour or half hour."
     });
   }
 
@@ -242,34 +269,20 @@ const endTime =
     });
   }
 
-  // Do not allow reservations for hours that have already started.
- let currentSlot = now.hour;
+  // Do not allow reservations that have already started. The first bookable
+  // start today is the next time slot after now (at 11:01 AM -> 11:30 AM).
+  const nowMinutes = now.hour * 60 + now.minute;
+  const firstBookableStart = (Math.floor(nowMinutes / SLOT_MINUTES) + 1) * SLOT_MINUTES;
 
-const currentMinutes = new Date().getMinutes();
+  if (date === now.date && startMinutes < firstBookableStart) {
+    return sendResponse(res, 400, {
+      success: false,
+      message: "You cannot reserve a time that has already started."
+    });
+  }
 
-if (currentMinutes > 0 && currentMinutes <= 30) {
-  currentSlot += 0.5;
-}
-else if (currentMinutes > 30) {
-  currentSlot += 1;
-}
-
-if (
-  date === now.date &&
-  startHour < currentSlot
-) {
-  return sendResponse(res, 400, {
-    success: false,
-    message:
-      "You cannot reserve a time that has already passed."
-  });
-}
-
-  const startTime =
-    `${date} ${decimalToTime(startHour)}`;
-
-  const endTime =
-    `${date} ${decimalToTime(endHour)}`;
+  const startTime = toSqlDateTime(date, startMinutes);
+  const endTime = toSqlDateTime(date, endMinutes);
 
   let connection;
   let room;
@@ -312,7 +325,7 @@ if (
       });
     }
 
-    if (startHour < hours.open || endHour > hours.close) {
+    if (startMinutes < hours.open * 60 || endMinutes > hours.close * 60) {
       await connection.rollback();
       return sendResponse(res, 400, {
         success: false,
@@ -370,23 +383,27 @@ if (
     connection.release();
     connection = null;
 
-    // Emails: never let an email problem make the booking itself fail.
-    if (guestEmail) {
-      const reservation = {
-        reservation_id: result.insertId,
-        guest_name: guestName,
-        guest_email: guestEmail,
-        start_time: startTime,
-        end_time: endTime,
-        confirmation_code: confirmationCode
-      };
+    // Notifications: never let an email/text problem make the booking fail.
+    // Each step has its own try/catch so one failure doesn't block the others.
+    const reservation = {
+      reservation_id: result.insertId,
+      guest_name: guestName,
+      guest_email: guestEmail,
+      guest_phone: guestPhone,
+      start_time: startTime,
+      end_time: endTime,
+      confirmation_code: confirmationCode
+    };
 
-      const details = {
-        roomName: room.name || room.room_code || `Room ${roomId}`,
-        location: `${room.library}, ${floorName(room.floor)}`
-      };
+    const details = {
+      roomName: room.name || room.room_code || `Room ${roomId}`,
+      location: `${room.library}, ${floorName(room.floor)}`
+    };
 
-      // 1) Confirmation, sent right away.
+    if (guestEmail && emailHelpers) {
+      const { sendConfirmationEmail, scheduleReminderEmail } = emailHelpers;
+
+      // 1) Email confirmation, sent right away.
       try {
         await sendConfirmationEmail(reservation, details);
         console.log("Confirmation email sent for reservation", result.insertId);
@@ -394,7 +411,7 @@ if (
         console.error("Confirmation email failed:", emailError);
       }
 
-      // 2) Reminder, scheduled with Resend for 30 minutes before the start.
+      // 2) Email reminder, scheduled with Resend for 30 minutes before the start.
       try {
         const reminderId = await scheduleReminderEmail(reservation, details);
 
@@ -409,7 +426,36 @@ if (
           );
         }
       } catch (reminderError) {
-        console.error("Reminder scheduling failed:", reminderError);
+        console.error("Email reminder scheduling failed:", reminderError);
+      }
+    }
+
+    if (guestPhone && smsHelpers) {
+      const { sendConfirmationSms, scheduleReminderSms } = smsHelpers;
+
+      // 3) Text confirmation, sent right away.
+      try {
+        await sendConfirmationSms(reservation, details);
+        console.log("Confirmation text sent for reservation", result.insertId);
+      } catch (smsError) {
+        console.error("Confirmation text failed:", smsError);
+      }
+
+      // 4) Text reminder, scheduled with Twilio for 30 minutes before the start.
+      try {
+        const smsSid = await scheduleReminderSms(reservation, details);
+
+        if (smsSid) {
+          // Requires: ALTER TABLE reservations ADD COLUMN reminder_sms_sid VARCHAR(64) NULL;
+          await pool.query(
+            `UPDATE reservations
+             SET reminder_sms_sid = ?
+             WHERE reservation_id = ?`,
+            [smsSid, result.insertId]
+          );
+        }
+      } catch (smsReminderError) {
+        console.error("Text reminder scheduling failed:", smsReminderError);
       }
     }
 
