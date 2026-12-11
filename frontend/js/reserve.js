@@ -1,4 +1,7 @@
 // Operating hours for each library building, keyed by the library name
+// (lowercase, no spaces). Day keys follow JavaScript's getDay():
+// 0 = Sunday ... 6 = Saturday. Hours use 24-hour time.
+// { open: 0, close: 0 } means the library is closed all day.
 const libraryHours = {
   union: {
     0: { open: 12, close: 23 }, // Sunday
@@ -32,21 +35,53 @@ const LIBRARY_ALIASES = {
   guarini: 'jerseycity',      // Frank J. Guarini Library
 };
 
-// Maximum length of a single reservation, in hours.
-const MAX_DURATION = 2;
+// ALL booking times on this page are in MINUTES since midnight
+// (11:30 AM = 690), so reservations can start on the half hour.
+// Change SLOT_MINUTES to 15 for quarter-hour start times.
+const SLOT_MINUTES = 30;     // start/end times are offered every 30 minutes
+// Only 1-hour or 2-hour reservations are allowed (no 1.5 hours).
+const ALLOWED_DURATIONS = [60, 120];
+const MIN_DURATION = Math.min(...ALLOWED_DURATIONS); // shortest: 1 hour
+const MAX_DURATION = Math.max(...ALLOWED_DURATIONS); // longest: 2 hours
 
 const $ = (id) => document.getElementById(id);
 
-// MOCKTEST: Keep the selected room and reservation workflow.
+// 690 -> "11:30 AM"
+function fmtTime(totalMinutes) {
+  const hour = Math.floor(totalMinutes / 60);
+  const minute = totalMinutes % 60;
+  const suffix = hour >= 12 && hour < 24 ? 'PM' : 'AM';
+  const hour12 = hour % 12 === 0 ? 12 : hour % 12;
+  return `${hour12}:${String(minute).padStart(2, '0')} ${suffix}`;
+}
+
+// "<option>" list from `from` to `to` (inclusive) in SLOT_MINUTES steps.
+function timeOptions(from, to) {
+  let html = '';
+  for (let t = from; t <= to; t += SLOT_MINUTES) {
+    html += `<option value="${t}">${fmtTime(t)}</option>`;
+  }
+  return html;
+}
+
+// "2026-11-20 14:30:00" -> 870 (minutes since midnight)
+function minutesFromSql(sqlDateTime) {
+  const [hh, mm] = sqlDateTime.split(' ')[1].split(':').map(Number);
+  return hh * 60 + mm;
+}
+
+// The room selected from the homepage.
 let room = null;
+
+// Ignores outdated availability responses if the selection changes while a
+// request is still running. (Declared ONCE, at the top of the file.)
 let availabilityCheckId = 0;
 
-// DOED: Prevent duplicate submissions.
+// Prevent duplicate submissions.
 let submitting = false;
 let reservationConfirmed = false;
 
-// Logged-in account information.
-// If currentUser is null, the visitor is a guest.
+// Logged-in account information. If currentUser is null, the visitor is a guest.
 let currentUser = null;
 
 // Display reservation messages.
@@ -55,7 +90,7 @@ function showMessage(message, isError = false) {
   $('msg').className = isError ? 'msg error' : 'msg ok';
 }
 
-// DOED: Validate that the date exists on the calendar.
+// Validate that the date exists on the calendar ('2026-02-31' is rejected).
 function validDate(value) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(value || ''))) {
     return false;
@@ -71,29 +106,65 @@ function validDate(value) {
   );
 }
 
-// DOED: Prevent reservations in the past.
-function reservationIsPast(date, startHour) {
-  if (!validDate(date) || !Number.isInteger(startHour)) {
-    return true;
+// Check whether the visitor is logged in (guests get a 401 response).
+async function loadCurrentUser() {
+  try {
+    const response = await fetch('/api/accounts/recognizeduser', {
+      method: 'GET',
+      credentials: 'same-origin'
+    });
+
+    // A 401 response means the visitor is a guest.
+    if (!response.ok) {
+      currentUser = null;
+      return;
+    }
+
+    currentUser = await response.json();
+
+    // Show the logged-in user's information instead of the guest fields.
+    $('guest-fields').hidden = true;
+    $('account-info').hidden = false;
+
+    $('account-name').textContent =
+      `${currentUser.first_name} ${currentUser.last_name}`;
+
+    $('account-email').textContent = currentUser.email;
+
+  } catch (error) {
+    console.error('Could not check login status:', error);
+
+    // If the account check fails, do not assume the visitor is
+    // authenticated. Keep the guest workflow available.
+    currentUser = null;
   }
-
-  const [year, month, day] = date.split('-').map(Number);
-
-  const start = new Date(
-    year,
-    month - 1,
-    day,
-    startHour,
-    0,
-    0
-  );
-
-  return start <= new Date();
 }
 
-// Check whether the visitor is logged in.
-async function loadCurrentUser() {
-// Parse a 'YYYY-MM-DD' string as a LOCAL date.
+// Display the room selected from the homepage.
+function displayRoom() {
+  $('room-info').innerHTML = `
+    <h2>${room.name || room.room_code}</h2>
+    ${roomPhotoHtml(room)}
+    <div>Seats: ${room.seats}</div>
+
+    <ul class="features">
+      ${room.whiteboard ? '<li>Whiteboard</li>' : ''}
+      ${room.tv ? '<li>TV</li>' : ''}
+      ${room.window ? '<li>Window</li>' : ''}
+      ${room.outlet ? '<li>Outlet</li>' : ''}
+    </ul>
+
+    <div>${room.library}, ${floorName(room.floor)}</div>
+  `;
+}
+
+/**
+ * Parse a 'YYYY-MM-DD' string as a LOCAL date.
+ * NOTE: new Date('2026-11-18') is parsed as UTC midnight, which in US time
+ * zones is the previous evening, so getDay() returned the wrong weekday and
+ * the wrong operating hours were used. Building the date from its parts
+ * avoids that.
+ */
 function parseLocalDate(dateStr) {
   const [year, month, day] = String(dateStr).split('-').map(Number);
   return new Date(year, month - 1, day);
@@ -115,7 +186,7 @@ function getLibraryHours(date, library) {
 
   if (!libraryKey) {
     // The library name from the database matches none of the configured
-    // buildings. Use default hours so the user can still book, and log the
+    // buildings. So use default hours so the user can still book, and log the
     // exact name so it can be added to libraryHours (or LIBRARY_ALIASES).
     console.warn(
       `No operating hours configured for library: "${library}". ` +
@@ -150,7 +221,7 @@ function resolveLibraryKey(library) {
   );
 }
 
-/** True if the library does not open at all on this day. */
+/** True if the library does not open at all on this day. Library is closed on this day. */
 function isClosedAllDay(hours) {
   return !hours || (hours.open === 0 && hours.close === 0);
 }
@@ -183,69 +254,27 @@ function showHoursNote(hours) {
 }
 
 /**
- * First hour that can be booked on the given date.
- * - Future dates: the library's opening hour.
- * - Today: the next full hour after now (so past times can't be chosen).
+ * First start time (in minutes) that can be booked on the given date.
+ * - Future dates: the library's opening time.
+ * - Today: the next time slot AFTER now, e.g. at 11:01 AM the first
+ *   available start is 11:30 AM, and at 11:30 AM it is 12:00 PM.
  */
-function timeOptions(start, end){
-  let html = '';
-
-  for (let time = start; time <= end; time += 0.5){
-    html += `<option value="${time}">${formatTime(time)}</option>`;
-  }
-  return html;
-}
-
-function formatTime(time) {
-  const hour = Math.floor(time);
-
-  const minutes =
-    time % 1 === 0.5
-      ? '30'
-      : '00';
-
-  const displayHour =
-    hour % 12 || 12;
-
-  const suffix =
-    hour >= 12 ? 'PM' : 'AM';
-
-  return `${displayHour}:${minutes} ${suffix}`;
-}
-
 function getEarliestStart(date, hours) {
-  if (date !== today()) {
-    return hours.open;
+  const openMinutes = hours.open * 60;
+
+  if (date === today()) {
+    const now = new Date();
+    const nowMinutes = now.getHours() * 60 + now.getMinutes();
+    const nextSlot = (Math.floor(nowMinutes / SLOT_MINUTES) + 1) * SLOT_MINUTES;
+    return Math.max(openMinutes, nextSlot);
   }
-
-  const now = new Date();
-
-  const currentHour = now.getHours();
-  const currentMinute = now.getMinutes();
-  
-  let nextSlot;
-
-  if (currentMinute === 0) {
-    nextSlot = currentHour;
-  } else if (currentMinute <= 30) {
-    nextSlot = currentHour + 0.5;
-  } else {
-    nextSlot = currentHour + 1;
-  }
-
-  return Math.max(hours.open, nextSlot);
+  return openMinutes;
 }
 
-/**if (currentMinute === 0) {
-  earliestStart = currentHour;
+// Latest start time (in minutes): the shortest reservation must end by closing.
+function getLatestStart(hours) {
+  return hours.close * 60 - MIN_DURATION;
 }
-else if (currentMinute <= 30) {
-  earliestStart = currentHour + 0.5;
-}
-else {
-  earliestStart = currentHour + 1;
-}*/
-
 
 /**
  * Validate a selection and return an error message,
@@ -254,7 +283,7 @@ else {
  * so the same rules apply in both places.
  */
 function validateSelection(date, start, end) {
-  if (!date) return 'Please select a date.';
+  if (!date || !validDate(date)) return 'Please select a valid reservation date.';
 
   // The date input's min/max can be bypassed by typing, so check here too.
   if (date < today()) return 'You cannot book a date that has already passed.';
@@ -267,8 +296,8 @@ function validateSelection(date, start, end) {
 
   if (isClosedAllDay(hours)) return 'The library is closed on this day.';
 
-  // Today: nothing left to book after the last start hour.
-  if (getEarliestStart(date, hours) >= hours.close) {
+  // Today: nothing left to book after the last start time.
+  if (getEarliestStart(date, hours) > getLatestStart(hours)) {
     return date === today()
       ? 'No reservation times remain today.'
       : 'The library is closed on this day.';
@@ -279,11 +308,17 @@ function validateSelection(date, start, end) {
   }
 
   if (end <= start) return 'End time must be after start time.';
-  if (end - start > MAX_DURATION) return `Reservations are limited to ${MAX_DURATION} hours.`;
+  if (start % SLOT_MINUTES !== 0 || end % SLOT_MINUTES !== 0) {
+    return `Times must be on a ${SLOT_MINUTES}-minute mark (for example 11:30 AM).`;
+  }
+  // The end time must be exactly 1 or 2 hours after the start time.
+  if (!ALLOWED_DURATIONS.includes(end - start)) {
+    return 'Reservations must be exactly 1 or 2 hours long.';
+  }
 
   // Must be inside this day's operating hours for this library.
-  if (start < hours.open) return 'Library is closed at that time.';
-  if (end > hours.close) return 'Reservation exceeds operating hours.';
+  if (start < hours.open * 60) return 'Library is closed at that time.';
+  if (end > hours.close * 60) return 'Reservation exceeds operating hours.';
 
   // Time that has already passed (today only).
   if (date === today() && start < getEarliestStart(date, hours)) {
@@ -321,7 +356,7 @@ function updateTimeOptions(preferredStart) {
   // (The message itself is shown by update() through validateSelection.)
   if (
     isClosedAllDay(hours) ||
-    getEarliestStart(date, hours) >= hours.close
+    getEarliestStart(date, hours) > getLatestStart(hours)
   ) {
     $('start').innerHTML = '<option value="">Closed</option>';
     $('end').innerHTML = '<option value="">Closed</option>';
@@ -334,19 +369,17 @@ function updateTimeOptions(preferredStart) {
   setTimeControlsEnabled(true);
 
   const earliestStart = getEarliestStart(date, hours);
-  const latestStart = hours.close - 1; // last 1-hour slot must end at closing
+  const latestStart = getLatestStart(hours); // shortest booking must end by closing
 
   // The list is rebuilt from scratch for the selected day, so each day
   // only offers the hours that library is open (and not already passed).
-  $('start').innerHTML = timeOptions(
-    earliestStart,
-    latestStart,
-    
-  );
+  $('start').innerHTML = timeOptions(earliestStart, latestStart);
 
   // Use the preferred start if it is allowed that day, otherwise the earliest.
   const validPrevious =
-    previousStart >= earliestStart && previousStart <= latestStart;
+    previousStart >= earliestStart &&
+    previousStart <= latestStart &&
+    previousStart % SLOT_MINUTES === 0;
   $('start').value = validPrevious ? previousStart : earliestStart;
   // Safety net: if the browser did not accept the value, pick the first option.
   if (!$('start').value) $('start').selectedIndex = 0;
@@ -356,127 +389,139 @@ function updateTimeOptions(preferredStart) {
 
 /**
  * Rebuild the end-time dropdown based on the chosen start time.
- * End is at most MAX_DURATION hours after start and never after closing.
+ * Only 1 or 2 hours after the start are offered, never after closing.
  */
 function updateEndOptions() {
   if (!room) return;
 
   const date = $('date').value;
-  const hours = getLibraryHours(
-    date,
-    room.library
-  );
-
+  const hours = getLibraryHours(date, room.library);
   const start = Number($('start').value);
 
-  if (
-    isClosedAllDay(hours) ||
-    !$('start').value ||
-    Number.isNaN(start)
-  ) {
-    $('end').innerHTML =
-      '<option value="">Closed</option>';
-
-    $('end').disabled = true;
-    return;
-  }
-
-  const options = [];
-
-  // 1-hour reservation
-  const endOneHour = start + 1;
-
-  if (endOneHour <= hours.close) {
-    options.push(endOneHour);
-  }
-
-  // 2-hour reservation
-  const endTwoHours = start + 2;
-
-  if (endTwoHours <= hours.close) {
-    options.push(endTwoHours);
-  }
-
-  if (options.length === 0) {
-    $('end').innerHTML =
-      '<option value="">No valid end time</option>';
-
+  // Nothing to build if the library is closed or no start time exists.
+  if (isClosedAllDay(hours) || !$('start').value || Number.isNaN(start)) {
+    $('end').innerHTML = '<option value="">Closed</option>';
     $('end').disabled = true;
     return;
   }
 
   $('end').disabled = false;
 
-  $('end').innerHTML = options
-    .map(
-      (time) =>
-        `<option value="${time}">
-          ${formatTime(time)}
-        </option>`
-    )
+  // Offer only the allowed lengths (1 hour and 2 hours after the start),
+  // and never an end time after closing.
+  const endTimes = ALLOWED_DURATIONS
+    .map((duration) => start + duration)
+    .filter((endTime) => endTime <= hours.close * 60);
+
+  $('end').innerHTML = endTimes
+    .map((t) => `<option value="${t}">${fmtTime(t)}</option>`)
     .join('');
 
-  $('end').value = options[0];
+  // Default to the shortest reservation.
+  $('end').value = start + MIN_DURATION;
+  if (!$('end').value) $('end').selectedIndex = 0;
 }
 
 async function init() {
+  $('confirm').disabled = true;
+
   // Close button on the confirmation modal.
   // Registered first so it works even if loading the room fails.
-  $('close-confirmation').addEventListener('click', () => {
-    window.location.href = 'index.html';
-  });
+  const closeButton = $('close-confirmation');
+
+  if (closeButton) {
+    closeButton.addEventListener('click', () => {
+      window.location.href = 'index.html';
+    });
+  }
 
   try {
-    const response = await fetch('/api/accounts/recognizeduser', {
-      method: 'GET',
-      credentials: 'same-origin'
-    });
+    // Find out whether the visitor is logged in before showing the form.
+    await loadCurrentUser();
 
-    // A 401 response means the visitor is a guest.
-    if (!response.ok) {
-      currentUser = null;
+    // Read the selected room ID from the URL.
+    const params = new URLSearchParams(location.search);
+    const roomId = params.get('room');
+
+    if (!roomId) {
+      $('room-info').innerHTML =
+        '<p>No room was selected. Please go back and select a room.</p>';
       return;
     }
 
-    currentUser = await response.json();
+    // Get the selected room from the database API.
+    room = await getRoom(roomId);
 
-    // Show the logged-in user's information.
-    $('guest-fields').hidden = true;
-    $('account-info').hidden = false;
+    // Check BEFORE using room.library (it would throw if room is missing).
+    if (!room) {
+      $('room-info').innerHTML =
+        '<p>Room not found. Please go back and select another room.</p>';
+      return;
+    }
 
-    $('account-name').textContent =
-      `${currentUser.first_name} ${currentUser.last_name}`;
+    displayRoom();
 
-    $('account-email').textContent = currentUser.email;
+    // Limit the date picker to the allowed booking range.
+    $('date').min = today();
+    $('date').max = maxBookingDate();
+
+    // Use the date passed from the room-selection page; if it is invalid or
+    // outside the allowed range, default to today.
+    const requestedDate = params.get('date') || today();
+
+    $('date').value =
+      validDate(requestedDate) &&
+      requestedDate >= today() &&
+      requestedDate <= maxBookingDate()
+        ? requestedDate
+        : today();
+
+    // Build the time options for that date. The requested start (in minutes,
+    // e.g. 690 = 11:30 AM) is used only if it is still valid (not passed,
+    // inside operating hours); otherwise the earliest available time is
+    // selected. Old links that pass whole hours (start=13) still work.
+    let requestedStart = Number(params.get('start'));
+    if (requestedStart > 0 && requestedStart <= 24) requestedStart *= 60;
+
+    updateTimeOptions(requestedStart);
+
+    // Every time the date changes, rebuild the start/end options so they
+    // match THAT day's operating hours for this library. 'input' is also
+    // listened to because some browsers fire it before 'change' on date fields.
+    const onDateChange = () => {
+      updateTimeOptions(); // resets start to the new day's first available time
+      update();            // re-validate and show closed/unavailable messages
+    };
+    $('date').addEventListener('change', onDateChange);
+    $('date').addEventListener('input', onDateChange);
+
+    $('start').addEventListener('change', () => {
+      updateEndOptions();
+      update();
+    });
+
+    $('end').addEventListener('change', update);
+
+    $('confirm').addEventListener('click', confirmReservation);
+
+    $('cancel').addEventListener('click', () => {
+      location.href = 'index.html';
+    });
+
+    update();
 
   } catch (error) {
-    console.error('Could not check login status:', error);
+    console.error('Could not load reservation page:', error);
 
-    // If the account check fails, do not assume the visitor
-    // is authenticated. Keep the guest workflow available.
-    currentUser = null;
+    $('room-info').innerHTML =
+      '<p>Could not load the selected room. Please try again.</p>';
+
+    $('confirm').disabled = true;
   }
 }
 
-// MOCKTEST: Display the room selected from the homepage.
-function displayRoom() {
-  $('room-info').innerHTML = `
-    <h2>${room.name || room.room_code}</h2>
-    ${roomPhotoHtml(room)}
-    <div>Seats: ${room.seats}</div>
 
-    <ul class="features">
-      ${room.whiteboard ? '<li>Whiteboard</li>' : ''}
-      ${room.tv ? '<li>TV</li>' : ''}
-      ${room.window ? '<li>Window</li>' : ''}
-      ${room.outlet ? '<li>Outlet</li>' : ''}
-    </ul>
-
-    <div>${room.library}, ${floorName(room.floor)}</div>
-  `;
-}
-
-// MOCKTEST: Check real availability before enabling confirmation.
+// Check the rules and real availability before enabling confirmation.
 async function update() {
   if (!room) return;
 
@@ -486,15 +531,14 @@ async function update() {
   const end = Number($('end').value);
   const date = $('date').value;
 
-  let error = '';
-
-  // Update the reservation summary.
+  // Update the summary panel. Show a dash if no valid time is selected.
+  const hasTimes = $('start').value && $('end').value;
   $('s-room').textContent = room.name || room.room_code;
   $('s-date').textContent = date;
-  $('s-time').textContent =
-    `${fmtHour(start)} – ${fmtHour(end)}`;
-  $('s-floor').textContent =
-    `${room.library}, ${floorName(room.floor)}`;
+  $('s-time').textContent = hasTimes
+    ? `${fmtTime(start)} – ${fmtTime(end)}`
+    : '—';
+  $('s-floor').textContent = `${room.library}, ${floorName(room.floor)}`;
 
   // Prevent changes after successful confirmation.
   if (reservationConfirmed) {
@@ -502,28 +546,8 @@ async function update() {
     return;
   }
 
-  if (!validDate(date)) {
-    error = 'Please select a valid reservation date.';
-  } else if (
-    date < today() ||
-    date > maxBookingDate()
-  ) {
-    error = 'Please select a date within the booking period.';
-  } else if (
-    !Number.isInteger(start) ||
-    !Number.isInteger(end) ||
-    start < 8 ||
-    start > 20 ||
-    end > 21
-  ) {
-    error = 'Please select a valid reservation time.';
-  } else if (reservationIsPast(date, start)) {
-    error = 'Please select a future reservation time.';
-  } else if (end <= start) {
-    error = 'End time must be after start time.';
-  } else if (end - start > 2) {
-    error = 'Reservations are limited to 2 hours.';
-  }
+  // Run all rule checks (valid date, past time, operating hours, duration...).
+  const error = validateSelection(date, start, end);
 
   if (error) {
     showMessage(error, true);
@@ -547,14 +571,11 @@ async function update() {
     if (requestId !== availabilityCheckId) return;
 
     const unavailable = unavailableRooms.some(
-      id => String(id) === String(room.id)
+      (id) => String(id) === String(room.id)
     );
 
     if (unavailable) {
-      showMessage(
-        'That time is unavailable. Please choose another time.',
-        true
-      );
+      showMessage('That time is unavailable. Please choose another time.', true);
       $('confirm').disabled = true;
       return;
     }
@@ -568,21 +589,18 @@ async function update() {
     $('msg').className = 'msg';
     $('confirm').disabled = false;
 
-  } catch (error) {
+  } catch (err) {
     if (requestId !== availabilityCheckId) return;
 
-    console.error('Availability check failed:', error);
+    console.error('Availability check failed:', err);
 
-    showMessage(
-      'Could not check availability. Please try again.',
-      true
-    );
-
+    showMessage('Could not check availability. Please try again.', true);
     $('confirm').disabled = true;
   }
 }
 
-// MOCKTEST: Preserve the reservation confirmation popup.
+
+// Show the reservation confirmation popup.
 function showConfirmation(reservation) {
   $('c-code').textContent =
     reservation.confirmation_code || 'Not provided';
@@ -599,16 +617,14 @@ function showConfirmation(reservation) {
   $('c-date').textContent =
     startTime.split(' ')[0] || $('date').value;
 
+  // Read hours AND minutes ('2026-11-20 11:30:00' -> 11:30 AM). Reading only
+  // the hour would show a 11:30 AM booking as 11:00 AM.
   if (startTime.includes(' ') && endTime.includes(' ')) {
     $('c-time').textContent =
-      `${fmtHour(Number(startTime.split(' ')[1].slice(0, 2)))} – ${
-        fmtHour(Number(endTime.split(' ')[1].slice(0, 2)))
-      }`;
+      `${fmtTime(minutesFromSql(startTime))} – ${fmtTime(minutesFromSql(endTime))}`;
   } else {
     $('c-time').textContent =
-      `${fmtHour(Number($('start').value))} – ${
-        fmtHour(Number($('end').value))
-      }`;
+      `${fmtTime(Number($('start').value))} – ${fmtTime(Number($('end').value))}`;
   }
 
   // Account reservations display the account email.
@@ -631,8 +647,8 @@ function showConfirmation(reservation) {
   $('confirmation-modal').hidden = false;
 }
 
-// MOCKTEST: Keep guest reservation submission through createReservation().
-// DOED: Add duplicate-submission protection.
+
+// Save the reservation (account or guest) with duplicate-submission protection.
 async function confirmReservation() {
   if (!room || submitting || reservationConfirmed) return;
 
@@ -642,18 +658,21 @@ async function confirmReservation() {
   const end = Number($('end').value);
   const date = $('date').value;
 
+  // Re-validate right before saving. The page may have been open for a while,
+  // so the selected time could have passed since it was chosen.
+  const selectionError = validateSelection(date, start, end);
+  if (selectionError) {
+    showMessage(selectionError, true);
+    $('confirm').disabled = true;
+    // Refresh the dropdowns so expired times disappear.
+    updateTimeOptions();
+    return;
+  }
+
   // Only collect guest information if the visitor is not logged in.
-  const guestName = currentUser
-    ? ''
-    : $('guest-name').value.trim();
-
-  const guestEmail = currentUser
-    ? ''
-    : $('guest-email').value.trim();
-
-  const guestPhone = currentUser
-    ? ''
-    : $('guest-phone').value.trim();
+  const guestName = currentUser ? '' : $('guest-name').value.trim();
+  const guestEmail = currentUser ? '' : $('guest-email').value.trim();
+  const guestPhone = currentUser ? '' : $('guest-phone').value.trim();
 
   // Validate guest information only for guest reservations.
   if (!currentUser) {
@@ -663,10 +682,7 @@ async function confirmReservation() {
     }
 
     if (!guestEmail && !guestPhone) {
-      showMessage(
-        'Please enter an email address or phone number.',
-        true
-      );
+      showMessage('Please enter an email address or phone number.', true);
       return;
     }
   }
@@ -683,6 +699,8 @@ async function confirmReservation() {
     if (currentUser) {
       // ACCOUNT RESERVATION
       // The backend gets the user ID from the verified session cookie.
+      // Times are sent in MINUTES since midnight (690 = 11:30 AM), so this
+      // endpoint must accept half-hour times (see create.js for the rules).
       const response = await fetch('/api/reservations', {
         method: 'POST',
         headers: {
@@ -692,23 +710,22 @@ async function confirmReservation() {
         body: JSON.stringify({
           roomId: room.id,
           date: date,
-          startHour: start,
-          endHour: end
+          startMinutes: start,
+          endMinutes: end
         })
       });
 
       const result = await response.json();
 
       if (!response.ok) {
-  throw new Error(
-    result.message || result.error || 'Could not save your reservation.'
-  );
-}
+        throw new Error(
+          result.message || result.error || 'Could not save your reservation.'
+        );
+      }
 
       reservation = {
         ...result,
-        guest_name:
-          `${currentUser.first_name} ${currentUser.last_name}`,
+        guest_name: `${currentUser.first_name} ${currentUser.last_name}`,
         guest_email: currentUser.email,
         guest_phone: ''
       };
@@ -746,10 +763,7 @@ async function confirmReservation() {
   } catch (error) {
     console.error('Reservation failed:', error);
 
-    showMessage(
-      error.message || 'Could not confirm your reservation.',
-      true
-    );
+    showMessage(error.message || 'Could not confirm your reservation.', true);
 
     $('confirm').textContent = 'Confirm reservation';
 
@@ -762,275 +776,4 @@ async function confirmReservation() {
   }
 }
 
-// MOCKTEST: Preserve the original page initialization.
-async function init() {
-  $('confirm').disabled = true;
-
-  // Keep the existing confirmation popup close button.
-  const closeButton = $('close-confirmation');
-
-  if (closeButton) {
-    closeButton.addEventListener('click', () => {
-      window.location.href = 'index.html';
-    });
-  }
-
-  try {
-  // Determine whether the visitor is logged in before
-  // displaying the reservation form.
-  await loadCurrentUser();
-
-  const params = new URLSearchParams(location.search);
-    const roomId = params.get('room');
-
-    if (!roomId) {
-      $('room-info').innerHTML =
-        '<p>No room was selected. Please go back and select a room.</p>';
-      return;
-    }
-
-    // MOCKTEST: Keep the getRoom() API instead of replacing it.
-    room = await getRoom(roomId);
-
-    // Check BEFORE using room.library (it would throw if room is missing).
-    if (!room) {
-      $('room-info').innerHTML =
-        '<p>Room not found. Please go back and select another room.</p>';
-      return;
-    }
-
-    displayRoom();
-
-    // MOCKTEST: Keep date restrictions.
-    $('date').min = today();
-    $('date').max = maxBookingDate();
-
-    const requestedDate = params.get('date') || today();
-
-    $('date').value =
-      validDate(requestedDate) &&
-      requestedDate >= today() &&
-      requestedDate <= maxBookingDate()
-        ? requestedDate
-        : today();
-
-    // MOCKTEST: Preserve existing time dropdowns.
-    $('start').innerHTML = hourOptions(8, 20, false);
-    $('end').innerHTML = hourOptions(9, 21, false);
-
-    const requestedStart = Number(params.get('start'));
-
-    const selectedStart =
-      Number.isInteger(requestedStart) &&
-      requestedStart >= 8 &&
-      requestedStart <= 20
-        ? requestedStart
-        : 13;
-
-    $('start').value = String(selectedStart);
-    $('end').value = String(Math.min(selectedStart + 1, 21));
-
-    ['date', 'start', 'end'].forEach((id) => {
-      $(id).addEventListener('change', update);
-    // Limit the date picker to the allowed booking range.
-    $('date').min = today();
-    $('date').max = maxBookingDate();
-
-    // Use the date and start time passed from the room-selection page.
-    const requestedDate = params.get('date') || today();
-
-    // If the requested date is outside the allowed range, default to today.
-    $('date').value =
-      requestedDate < today() || requestedDate > maxBookingDate()
-        ? today()
-        : requestedDate;
-
-    // Build the time options for that date. The requested start is used only
-    // if it is still valid (not passed, inside operating hours); otherwise
-    // the earliest available hour is selected automatically.
-    const requestedStart = Number(params.get('start')) || 13;
-    updateTimeOptions(requestedStart);
-
-    // Re-build options and re-validate whenever the user changes something.
-    // Every time the date changes, rebuild the start/end options so they
-    // match THAT day's operating hours for this library. 'input' is also
-    // listened to because some browsers fire it before 'change' on date fields.
-    const onDateChange = () => {
-      updateTimeOptions(); // resets start to the new day's first available hour
-      update();            // re-validate and show closed/unavailable messages
-    };
-    $('date').addEventListener('change', onDateChange);
-    $('date').addEventListener('input', onDateChange);
-
-    $('start').addEventListener('change', () => {
-      updateEndOptions();
-      update();
-    });
-
-    $('end').addEventListener('change', update);
-
-    $('confirm').addEventListener('click', confirmReservation);
-
-    $('cancel').addEventListener('click', () => {
-      location.href = 'index.html';
-    });
-
-    update();
-
-  } catch (error) {
-    console.error('Could not load reservation page:', error);
-
-    $('room-info').innerHTML =
-      '<p>Could not load the selected room. Please try again.</p>';
-
-    $('confirm').disabled = true;
-  }
-}
-
-init();
-
-// Used to ignore outdated availability responses if the user changes the
-// selection again while a request is still running.
-let availabilityCheckId = 0;
-
-async function update() {
-  if (!room) return;
-
-  const requestId = ++availabilityCheckId;
-
-  const start = Number($('start').value);
-  const end = Number($('end').value);
-  const date = $('date').value;
-
-  // Run all rule checks (past time, operating hours, 2-hour limit, ...).
-  let error = validateSelection(date, start, end);
-
-  // Update the summary panel. Show a dash if no valid time is selected.
-  const hasTimes = $('start').value && $('end').value;
-  $('s-room').textContent = room.name || room.room_code;
-  $('s-date').textContent = date;
-  $('s-time').textContent = hasTimes
-    ? `${formatTime(start)} – ${formatTime(end)}`
-    : '—';
-  $('s-floor').textContent = `${room.library}, ${floorName(room.floor)}`;
-
-  if (error) {
-    $('msg').textContent = error;
-    $('msg').className = 'msg error';
-    $('confirm').disabled = true;
-    return;
-  }
-
-  // Check availability using the database.
-  $('msg').textContent = 'Checking availability...';
-  $('msg').className = 'msg';
-  $('confirm').disabled = true;
-
-  try {
-    const unavailableRooms = await getUnavailableRooms(
-      date,
-      start,
-      end
-    );
-
-    // Ignore older requests if the user changed the time again.
-    if (requestId !== availabilityCheckId) return;
-
-    if (unavailableRooms.includes(Number(room.id))) {
-      error = 'That time is unavailable. Please choose another time.';
-    }
-
-    $('msg').textContent = error;
-    $('msg').className = error ? 'msg error' : 'msg';
-    $('confirm').disabled = Boolean(error);
-
-  } catch (err) {
-    if (requestId !== availabilityCheckId) return;
-
-    $('msg').textContent = 'Could not check availability. Please try again.';
-    $('msg').className = 'msg error';
-    $('confirm').disabled = true;
-
-    console.error(err);
-  }
-}
-
-
-function showConfirmation(reservation) {
-  $('c-code').textContent = reservation.confirmation_code;
-  $('c-name').textContent = reservation.guest_name;
-  $('c-room').textContent = room.name || room.room_code;
-  $('c-date').textContent = reservation.start_time.split(' ')[0];
-  $('c-time').textContent =
-    `${formatTime(Number(reservation.start_time.split(' ')[1].slice(0, 2)))} – ${
-      formatTime(Number(reservation.end_time.split(' ')[1].slice(0, 2)))
-    }`;
-  $('c-email').textContent = reservation.guest_email || 'Not provided';
-  $('c-phone').textContent = reservation.guest_phone || 'Not provided';
-
-  $('confirmation-modal').hidden = false;
-}
-
-
-async function confirmReservation() {
-  const start = Number($('start').value);
-  const end = Number($('end').value);
-  const date = $('date').value;
-
-  const guestName = $('guest-name').value.trim();
-  const guestEmail = $('guest-email').value.trim();
-  const guestPhone = $('guest-phone').value.trim();
-
-  // Re-validate right before saving. The page may have been open for a while,
-  // so the selected hour could have passed since it was chosen.
-  const selectionError = validateSelection(date, start, end);
-  if (selectionError) {
-    $('msg').textContent = selectionError;
-    $('msg').className = 'msg error';
-    $('confirm').disabled = true;
-    // Refresh the dropdowns so expired hours disappear.
-    updateTimeOptions();
-    return;
-  }
-
-  // Validate guest information.
-  if (!guestName) {
-    $('msg').textContent = 'Please enter your full name.';
-    $('msg').className = 'msg error';
-    return;
-  }
-
-  if (!guestEmail && !guestPhone) {
-    $('msg').textContent = 'Please enter an email address or phone number.';
-    $('msg').className = 'msg error';
-    return;
-  }
-
-  // Prevent double submissions while the request is running.
-  $('confirm').disabled = true;
-
-  try {
-    const reservation = await createReservation(
-      room.id,
-      date,
-      start,
-      end,
-      guestName,
-      guestEmail,
-      guestPhone
-    );
-
-    $('msg').textContent = 'Reservation successfully saved!';
-    $('msg').className = 'msg ok';
-
-    showConfirmation(reservation);
-
-    console.log('Reservation created:', reservation);
-
-  } catch (error) {
-    $('msg').textContent = error.message;
-    $('msg').className = 'msg error';
-    $('confirm').disabled = false; // let the user try again
-  }
-}
 init();
