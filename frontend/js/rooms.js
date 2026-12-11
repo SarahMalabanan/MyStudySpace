@@ -78,12 +78,6 @@ function timeOptions(from, to) {
 let timesAvailable = true;
 
 const floorsFor = (lib) =>
-  [...new Set(rooms.filter((r) => r.library === lib).map((r) => r.floor))].sort((a, b) => a - b);
-const DEFAULT_LIBRARY = 'Nancy Thompson Learning Commons';
-const norm = (s) => String(s).trim().toLowerCase().replace(/\s+/g, ' ');
-let timesAvailable = true;
-
-const floorsFor = (lib) =>
   [...new Set(
     rooms
       .filter((r) => r.library === lib)
@@ -192,13 +186,6 @@ function getEarliestStart(date, hours) {
 // Latest start time (in minutes): the shortest reservation must end by closing.
 function getLatestStart(hours) {
   return hours.close * 60 - MIN_DURATION;
-    return Math.max(
-      hours.open,
-      new Date().getHours() + 1
-    );
-  }
-
-  return hours.open;
 }
 
 function showTimeMessage(text) {
@@ -217,14 +204,11 @@ function showTimeMessage(text) {
 
 // Floor plans
 function planFor() {
-  const key = Object.keys(FLOORPLANS).find((k) => norm(k) === norm(state.library));
-  return key ? FLOORPLANS[key][state.floor] : undefined;
-  const key = Object.keys(FLOORPLANS)
-    .find((k) => norm(k) === norm(state.library));
+  const key = Object.keys(FLOORPLANS).find(
+    (k) => norm(k) === norm(state.library)
+  );
 
-  return key
-    ? FLOORPLANS[key][state.floor]
-    : undefined;
+  return key ? FLOORPLANS[key][state.floor] : undefined;
 }
 
 // Search filters
@@ -280,10 +264,8 @@ async function updateAvailability() {
 // Floor selection
 function renderFloorSelect() {
   $('floor').innerHTML = floorsFor(state.library)
-    .map((f) => `<option value="${f}">${floorName(f)}</option>`).join('');
-    .map((f) =>
-      `<option value="${f}">${floorName(f)}</option>`
-    ).join('');
+    .map((f) => `<option value="${f}">${floorName(f)}</option>`)
+    .join('');
 
   $('floor').value = state.floor;
 }
@@ -297,27 +279,6 @@ function renderTabs() {
     state.selected = null;
     render();
   }));
-}
-
-function choose(r) { state.selected = r.id; render(); }
-  $('tabs').innerHTML = floorsFor(state.library)
-    .map((n) => `
-      <button
-        type="button"
-        data-floor="${n}"
-        class="${n === state.floor ? 'active' : ''}">
-        ${floorName(n)}
-      </button>
-    `).join('');
-
-  $('tabs').querySelectorAll('button').forEach((b) => {
-    b.addEventListener('click', () => {
-      state.floor = Number(b.dataset.floor);
-      $('floor').value = state.floor;
-      state.selected = null;
-      render();
-    });
-  });
 }
 
 function choose(r) {
@@ -441,18 +402,6 @@ function renderMap() {
         : ok ? 'available' : 'unavailable')
     );
 
-    rect.setAttribute('role', 'button');
-    rect.setAttribute('aria-label',
-      `${r.name}, ${ok ? 'available' : 'unavailable'}`
-    );
-
-    const tip = document.createElementNS(SVG_NS, 'title');
-    tip.textContent = `${r.name} · ${r.seats} seats${ok ? '' : ' · unavailable'}`;
-    rect.appendChild(tip);
-
-    if (ok) {
-      rect.setAttribute('tabindex', '0');
-      rect.addEventListener('click', () => choose(r));
     shape.setAttribute('role', 'button');
 
     shape.setAttribute(
@@ -499,12 +448,6 @@ function renderMap() {
 function enablePicker(svg, plan) {
   let first = null;
   let out = $('pick-out');
-  if (!out) { out = document.createElement('div'); out.id = 'pick-out'; $('map').after(out); }
-  out.textContent = 'Pick mode: click the top-left corner of a room, then the bottom-right.';
-// Floor-plan coordinate picker
-function enablePicker(svg, plan) {
-  let first = null;
-  let out = $('pick-out');
 
   if (!out) {
     out = document.createElement('div');
@@ -517,20 +460,16 @@ function enablePicker(svg, plan) {
     'then the bottom-right.';
 
   svg.style.cursor = 'crosshair';
+
   svg.addEventListener('click', (e) => {
-    const b = svg.getBoundingClientRect();
-    const x = Math.round(((e.clientX - b.left) / b.width) * plan.width);
-    const y = Math.round(((e.clientY - b.top) / b.height) * plan.height);
-    if (!first) { first = { x, y }; out.textContent = `First corner: ${x}, ${y}. Now click the opposite corner.`; }
-    else {
-      out.textContent = `[${Math.min(first.x, x)}, ${Math.min(first.y, y)}, ${Math.abs(x - first.x)}, ${Math.abs(y - first.y)}]`;
+    const bounds = svg.getBoundingClientRect();
 
     const x = Math.round(
-      ((e.clientX - b.left) / b.width) * plan.width
+      ((e.clientX - bounds.left) / bounds.width) * plan.width
     );
 
     const y = Math.round(
-      ((e.clientY - b.top) / b.height) * plan.height
+      ((e.clientY - bounds.top) / bounds.height) * plan.height
     );
 
     if (!first) {
@@ -659,8 +598,8 @@ function updateFavoriteButton() {
 // Room details and reservation navigation
 function renderDetail() {
   const r = rooms.find((x) => x.id === state.selected);
+
   if (!r) {
-    $('detail').innerHTML = '<h2>Room details</h2><p class="empty">Click an available room on the map to see its details.</p>';
     $('detail').innerHTML =
       '<h2>Room details</h2>' +
       '<p class="empty">' +
@@ -668,27 +607,18 @@ function renderDetail() {
       'to see its details.' +
       '</p>';
 
+    updateFavoriteButton();
     return;
   }
+
+  const available = isAvailable(r);
+
   $('detail').innerHTML = `
     <h2>${r.name}</h2>
 
     ${roomPhotoHtml(r)}
 
     <div>Seats ${r.seats}</div>
-    ${featureListHtml(r, libraryFeatures(rooms.filter((x) => x.library === r.library)))}
-    <div>${applied.date} · ${fmtTime(applied.start)}</div>
-    <div class="status">Available</div>
-    <button class="btn" id="select-room">Select room</button>`;
- $('select-room').addEventListener('click', () => {
-  const params = new URLSearchParams({
-    room: r.id,
-    date: applied.date,
-    start: applied.start // minutes since midnight
-  });
-
-  location.href = `/reserve?${params.toString()}`;
-});
 
     ${featureListHtml(
       r,
@@ -698,7 +628,7 @@ function renderDetail() {
     )}
 
     <div>
-      ${applied.date} · ${fmtHour(applied.hour)}
+      ${applied.date} · ${fmtTime(applied.start)}
     </div>
 
     <div class="status">
@@ -723,20 +653,20 @@ function renderDetail() {
     </button>
   `;
 
-  // Preserve existing reservation route
+  // Navigate to the reservation page.
   $('select-room').addEventListener('click', () => {
     if (!available) return;
 
     const params = new URLSearchParams({
       room: r.id,
       date: applied.date,
-      start: applied.hour
+      start: applied.start
     });
 
     location.href = `/reserve?${params.toString()}`;
   });
 
-  // Save or unsave favorite room
+  // Save or unsave favorite room.
   $('favorite-room').addEventListener(
     'click',
     async () => {
@@ -745,8 +675,7 @@ function renderDetail() {
       const button = $('favorite-room');
       const roomId = String(r.id);
 
-      const alreadySaved =
-        favoriteRoomIds.has(roomId);
+      const alreadySaved = favoriteRoomIds.has(roomId);
 
       button.disabled = true;
 
@@ -766,14 +695,13 @@ function renderDetail() {
         );
 
         if (!response.ok) {
-          let message =
-            'Could not update favorite room.';
+          let message = 'Could not update favorite room.';
 
           try {
             const result = await response.json();
             message = result.error || message;
           } catch {
-            // Keep default error message.
+            // Keep the default error message.
           }
 
           throw new Error(message);
@@ -802,9 +730,6 @@ function renderDetail() {
 function render() { renderTabs(); renderMap(); renderDetail(); }
 
 // Show only the accessory filters this library has (e.g. TV instead of Whiteboard)
-function renderFilters() {
-  const keys = libraryFeatures(rooms.filter((r) => r.library === state.library)).map(([k]) => k);
-// Accessory filters
 function renderFilters() {
   const keys = libraryFeatures(
     rooms.filter(
@@ -844,26 +769,21 @@ function setLibrary(lib) {
  * preferredStart (optional, in minutes) is kept if it is still allowed;
  * otherwise the earliest available time is selected.
  */
-function updateTimeOptions(preferredStart) {
-
-  return updateAvailability();
-}
 
 // Update available reservation times
-function updateTimeOptions(preferredHour) {
+function updateTimeOptions(preferredStart) {
   if (!state.library) return;
 
   const date = $('date').value;
-  const hours = getLibraryHours(
-    date,
-    state.library
-  );
+  const hours = getLibraryHours(date, state.library);
 
-  // Closed all day, no valid date, or no hours left today.
-  if (isClosedAllDay(hours) || getEarliestStart(date, hours) > getLatestStart(hours)) {
+  const earliestStart = getEarliestStart(date, hours);
+  const lastStart = getLatestStart(hours);
+
+  // Closed all day, invalid date, or no reservation times remaining.
   if (
     isClosedAllDay(hours) ||
-    getEarliestStart(date, hours) >= hours.close
+    earliestStart > lastStart
   ) {
     timesAvailable = false;
 
@@ -890,21 +810,9 @@ function updateTimeOptions(preferredHour) {
 
   showTimeMessage('');
 
-  const earliestStart = getEarliestStart(date, hours);
-  const lastStart = getLatestStart(hours); // shortest booking must end by closing
-
-  $('time').innerHTML = timeOptions(earliestStart, lastStart);
-  const earliestHour = getEarliestStart(
-    date,
-    hours
-  );
-
-  const lastHour = hours.close - 1;
-
-  $('time').innerHTML = hourOptions(
-    earliestHour,
-    lastHour,
-    false
+  $('time').innerHTML = timeOptions(
+    earliestStart,
+    lastStart
   );
 
   const keep =
@@ -913,9 +821,9 @@ function updateTimeOptions(preferredHour) {
     preferredStart <= lastStart &&
     preferredStart % SLOT_MINUTES === 0;
 
-  $('time').value = keep ? preferredStart : earliestStart;
-  $('time').value =
-    keep ? preferredHour : earliestHour;
+  $('time').value = keep
+    ? preferredStart
+    : earliestStart;
 
   if (!$('time').value) {
     $('time').selectedIndex = 0;
@@ -969,12 +877,6 @@ async function openSavedRoom() {
 async function init() {
   try { rooms = await getRooms(); }
   catch { $('map').textContent = 'Could not load rooms. Is the server running?'; return; }
-
-  const libraries = [...new Set(rooms.map((r) => r.library))]
-    .sort((a, b) => (norm(b) === norm(DEFAULT_LIBRARY)) - (norm(a) === norm(DEFAULT_LIBRARY)));
-  if (!libraries.length) { $('map').textContent = 'No rooms found.'; return; }
-  $('library').innerHTML = libraries.map((l) => `<option value="${l}">${l}</option>`).join('');
-  $('library').addEventListener('change', () => setLibrary($('library').value));
 
   const libraries = [
     ...new Set(rooms.map((r) => r.library))
@@ -1044,36 +946,25 @@ async function init() {
     updateAvailability();
   });
 
-  const first = libraries.find((l) => norm(l) === norm(DEFAULT_LIBRARY)) || libraries[0];
-  $('library').value = first;
+    // Default library
+    const first =
+      libraries.find(
+        (l) => norm(l) === norm(DEFAULT_LIBRARY)
+      ) || libraries[0];
 
-  // setLibrary() builds the time list for this library and the chosen date.
-  setLibrary(first);
-}
-init().catch((e) => {
-  console.error(e);
-  $('map').textContent = `Something went wrong loading the page: ${e.message}`;
-});
-  // Default library
-  const first =
-    libraries.find(
-      (l) => norm(l) === norm(DEFAULT_LIBRARY)
-    ) || libraries[0];
+    $('library').value = first;
 
-  $('library').value = first;
+    // Initialize the selected library and its available times.
+    await setLibrary(first);
 
-  await setLibrary(first);
+    // Open saved rooms and load account favorites.
+    await openSavedRoom();
+    await loadFavorites();
+  }
 
-  // Open saved rooms
-  await openSavedRoom();
+  init().catch((error) => {
+    console.error(error);
 
-  // Load account favorites
-  await loadFavorites();
-}
-
-init().catch((error) => {
-  console.error(error);
-
-  $('map').textContent =
-    `Something went wrong loading the page: ${error.message}`;
-});
+    $('map').textContent =
+      `Something went wrong loading the page: ${error.message}`;
+  });

@@ -413,6 +413,37 @@ async function submitOccupancyResolution(reportId) {
     const response = await fetch('/api/admin/occupancy-reports', {
       method: 'POST',
       credentials: 'include',
+      headers: {
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        report_id: reportId
+      })
+    });
+
+    const result = await response.json();
+
+    if (!response.ok) {
+      throw new Error(result.error || 'Could not resolve report.');
+    }
+
+    await loadOccupancyReports();
+
+    message.textContent = 'Occupancy report successfully marked as resolved.';
+    message.hidden = false;
+    message.classList.add('success-message');
+    message.classList.remove('error-message');
+
+  } catch (error) {
+    console.error('Error resolving occupancy report:', error);
+
+    message.textContent = error.message || 'Unable to resolve occupancy report.';
+    message.hidden = false;
+    message.classList.add('error-message');
+    message.classList.remove('success-message');
+  }
+}
+
 /* ==========================================
    SPRINT 3 - DELALI DOE
    Story 5: Staff Monitor Check-Ins
@@ -566,6 +597,7 @@ function renderMonitoredReservations() {
 }
 
 // STORY 6: Release an eligible no-show reservation.
+
 async function releaseNoShowReservation(id, button) {
   if (!Number.isSafeInteger(id) || id <= 0) return;
 
@@ -582,35 +614,6 @@ async function releaseNoShowReservation(id, button) {
         'Content-Type': 'application/json'
       },
       body: JSON.stringify({
-        report_id: reportId
-      })
-    });
-
-    const result = await response.json();
-
-    if (!response.ok) {
-      throw new Error(result.error || 'Could not resolve report.');
-    }
-
-    await loadOccupancyReports();
-
-    message.textContent = 'Occupancy report successfully marked as resolved.';
-    message.hidden = false;
-    message.classList.add('success-message');
-    message.classList.remove('error-message');
-
-  } catch (error) {
-    console.error('Error resolving occupancy report:', error);
-
-    message.textContent = error.message || 'Unable to resolve occupancy report.';
-    message.hidden = false;
-    message.classList.add('error-message');
-    message.classList.remove('success-message');
-  }
-}
-
-
-/* ---------- start ---------- */
         reservation_id: id,
         action: 'release_no_show'
       })
@@ -691,9 +694,12 @@ function showTab(name) {
     button.setAttribute('aria-selected', String(selected));
   });
 
-    if (name === 'occupancy') {
+  // Load Occupancy Reports when that tab is opened.
+  if (name === 'occupancy') {
     loadOccupancyReports();
-  // Sprint 3: Load reservation monitoring when opened.
+  }
+
+  // Load Reservation Monitoring when that tab is opened.
   if (name === 'reservations' && $('monitor-body')) {
     loadMonitoredReservations();
   }
@@ -842,11 +848,7 @@ document.getElementById('confirm-resolve').addEventListener('click', async () =>
   await submitOccupancyResolution(reportId);
 });
 
-  // Staff account logout
-$('admin-logout').addEventListener('click', async function () {
-  const button = this;
-  button.disabled = true;
-  // Existing staff account logout.
+  // Staff account logout.
   $('admin-logout').addEventListener('click', async function () {
     const button = this;
     button.disabled = true;
