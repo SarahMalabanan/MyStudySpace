@@ -95,6 +95,28 @@ function createReservationCard(reservation) {
     `;
   }
 
+    let occupancyButton = '';
+
+  if (checkedIn && !reservation.occupancy_reported) {
+
+    occupancyButton = `
+      <button class="reservation-btn occupancy-btn"
+              data-action="report-occupancy"
+              data-id="${Number(reservation.reservation_id)}">
+        Report Occupancy
+      </button>
+    `;
+
+  } else if (checkedIn && reservation.occupancy_reported) {
+
+    occupancyButton = `
+      <button class="reservation-btn checked-in-btn"
+              disabled>
+        Report Submitted
+      </button>
+    `;
+
+  }
   return `
     <article class="reservation-card">
 
@@ -139,15 +161,17 @@ function createReservationCard(reservation) {
 
       <div class="reservation-actions">
 
-        <button class="reservation-btn cancel-btn"
-                data-action="cancel"
-                data-id="${Number(reservation.reservation_id)}">
+      <button class="reservation-btn cancel-btn"
+          data-action="cancel"
+          data-id="${Number(reservation.reservation_id)}">
           Cancel Reservation
-        </button>
+      </button>
 
-        ${checkInButton}
+      ${checkInButton}
 
-      </div>
+      ${occupancyButton}
+
+</div>
 
     </article>
   `;
@@ -311,6 +335,75 @@ async function checkInReservation(reservationId) {
   }
 }
 
+
+// Submit an occupancy report for a checked-in reservation.
+async function reportOccupancy(reservationId) {
+
+  const reservation = reservations.find(
+    item => Number(item.reservation_id) === reservationId
+  );
+
+  if (!reservation || !reservation.check_in_id) {
+    showMessage(
+      'You must check in before reporting occupancy.',
+      'error'
+    );
+
+    return;
+  }
+
+  // Prevent duplicate submissions from the same page.
+  if (reservation.occupancy_reported) {
+    showMessage(
+      'An occupancy report has already been submitted.',
+      'error'
+    );
+
+    return;
+  }
+
+  try {
+
+    const response = await fetch(
+      '/api/reservations/report',
+      {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: {
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          reservation_id: reservationId
+        })
+      }
+    );
+
+    const data = await response.json();
+
+    if (!response.ok) {
+      throw new Error(
+        data.message || 'Unable to submit occupancy report.'
+      );
+    }
+
+    // Update the reservation locally.
+    reservation.occupancy_reported = true;
+
+    showMessage(
+      'Your occupancy report was successfully submitted.',
+      'success'
+    );
+
+    displayReservations();
+
+  } catch (error) {
+
+    showMessage(error.message, 'error');
+
+  }
+}
+
+
 // Handle button clicks for individual reservations.
 reservationContainer.addEventListener('click', event => {
 
@@ -333,6 +426,10 @@ reservationContainer.addEventListener('click', event => {
 
   if (action === 'checkin') {
     checkInReservation(reservationId);
+  }
+
+  if (action === 'report-occupancy') {
+    reportOccupancy(reservationId);
   }
 
 });

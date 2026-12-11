@@ -151,20 +151,26 @@ module.exports = async function handler(req, res) {
     try {
       const [rows] = await pool.query(
   `
-  SELECT
-    r.reservation_id,
-    r.room_id,
-    rm.name AS room_name,
-    rm.room_code,
-    rm.library,
-    rm.floor,
-    DATE_FORMAT(r.start_time, '%Y-%m-%d %H:%i:%s')
-      AS start_time,
-    DATE_FORMAT(r.end_time, '%Y-%m-%d %H:%i:%s')
-      AS end_time,
-    r.status,
-    r.confirmation_code,
-    ci.check_in_id
+ SELECT
+  r.reservation_id,
+  r.room_id,
+  rm.name AS room_name,
+  rm.room_code,
+  rm.library,
+  rm.floor,
+  DATE_FORMAT(r.start_time, '%Y-%m-%d %H:%i:%s')
+    AS start_time,
+  DATE_FORMAT(r.end_time, '%Y-%m-%d %H:%i:%s')
+    AS end_time,
+  r.status,
+  r.confirmation_code,
+  ci.check_in_id,
+
+  EXISTS (
+    SELECT 1
+    FROM occupancy_reports o
+    WHERE o.reservation_id = r.reservation_id
+  ) AS occupancy_reported
   FROM reservations r
   INNER JOIN rooms rm
     ON r.room_id = rm.room_id
@@ -188,6 +194,7 @@ return res.status(200).json(rows);
         500,
         'Could not load reservation history.'
       );
+      console.error('Actual database error:', error.message);
     }
   }
 

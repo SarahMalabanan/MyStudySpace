@@ -194,6 +194,123 @@ async function addSpecial() {
   } catch (err) { msg(err.message, 'error'); }
 }
 
+/* ---------- occupancy reports ---------- */
+
+
+async function loadOccupancyReports() {
+  const tbody = $('occupancy-reports-body');
+
+  tbody.innerHTML = `
+    <tr>
+      <td colspan="7">Loading reports...</td>
+    </tr>
+  `;
+
+  try {
+    const response = await fetch('/api/admin/occupancy-reports', {
+      method: 'GET',
+      credentials: 'include'
+    });
+
+    const reports = await response.json();
+
+    if (!response.ok) {
+      throw new Error(reports.error || 'Could not load occupancy reports.');
+    }
+
+    if (reports.length === 0) {
+      tbody.innerHTML = `
+        <tr>
+          <td colspan="7">No pending occupancy reports.</td>
+        </tr>
+      `;
+      return;
+    }
+
+    tbody.innerHTML = reports.map(report => `
+      <tr>
+        <td>${report.room_code ?? 'N/A'}</td>
+        <td>${report.room_name ?? 'N/A'}</td>
+        <td>${report.library ?? 'N/A'}</td>
+        <td>${report.floor ?? 'N/A'}</td>
+        <td>${new Date(report.reported_at).toLocaleString()}</td>
+        <td>Pending</td>
+        <td>
+          <button
+            type="button"
+            class="btn btn-primary"
+            data-action="resolve-occupancy"
+            data-id="${Number(report.report_id)}">
+            Mark Resolved
+          </button>
+        </td>
+      </tr>
+    `).join('');
+
+  } catch (error) {
+    console.error('Error loading occupancy reports:', error);
+
+    tbody.innerHTML = `
+      <tr>
+        <td colspan="7">Unable to load occupancy reports.</td>
+      </tr>
+    `;
+  }
+}
+
+let pendingReportId = null;
+
+
+async function resolveOccupancyReport(reportId) {
+  pendingReportId = reportId;
+
+  const confirmation = document.getElementById('occupancy-confirmation');
+  const message = document.getElementById('occupancy-report-message');
+
+  message.hidden = true;
+  confirmation.hidden = false;
+}
+
+
+async function submitOccupancyResolution(reportId) {
+  const message = document.getElementById('occupancy-report-message');
+
+  try {
+    const response = await fetch('/api/admin/occupancy-reports', {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        report_id: reportId
+      })
+    });
+
+    const result = await response.json();
+
+    if (!response.ok) {
+      throw new Error(result.error || 'Could not resolve report.');
+    }
+
+    await loadOccupancyReports();
+
+    message.textContent = 'Occupancy report successfully marked as resolved.';
+    message.hidden = false;
+    message.classList.add('success-message');
+    message.classList.remove('error-message');
+
+  } catch (error) {
+    console.error('Error resolving occupancy report:', error);
+
+    message.textContent = error.message || 'Unable to resolve occupancy report.';
+    message.hidden = false;
+    message.classList.add('error-message');
+    message.classList.remove('success-message');
+  }
+}
+
+
 /* ---------- start ---------- */
 function showTab(name) {
   const sections = [
@@ -202,6 +319,7 @@ function showTab(name) {
     'rooms',
     'reservations',
     'staff',
+    'occupancy',
     'settings'
   ];
 
@@ -218,6 +336,10 @@ function showTab(name) {
     const selected = button.dataset.tab === name;
     button.setAttribute('aria-selected', String(selected));
   });
+
+    if (name === 'occupancy') {
+    loadOccupancyReports();
+  }
 }
 
 function deny(text, showLogin) {
@@ -274,6 +396,33 @@ async function init() {
     try { await adminRemoveSpecialDay(library(), b.dataset.remove); await renderHours(); msg('Special day removed.', 'ok'); }
     catch (err) { msg(err.message, 'error'); }
   });
+
+
+$('occupancy-reports-body').addEventListener('click', (e) => {
+  const button = e.target.closest('[data-action="resolve-occupancy"]');
+
+  if (!button) return;
+
+  const reportId = Number(button.dataset.id);
+
+  resolveOccupancyReport(reportId);
+});
+
+document.getElementById('cancel-resolve').addEventListener('click', () => {
+  document.getElementById('occupancy-confirmation').hidden = true;
+  pendingReportId = null;
+});
+
+document.getElementById('confirm-resolve').addEventListener('click', async () => {
+  if (pendingReportId === null) return;
+
+  const reportId = pendingReportId;
+
+  document.getElementById('occupancy-confirmation').hidden = true;
+  pendingReportId = null;
+
+  await submitOccupancyResolution(reportId);
+});
 
   // Staff account logout
 $('admin-logout').addEventListener('click', async function () {
