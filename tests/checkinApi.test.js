@@ -1,4 +1,3 @@
-
 /**
  * MyStudySpace - Check-In API Tests
  *
@@ -10,6 +9,11 @@
 
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
+const jwt = require("jsonwebtoken");
+
+// Test-only environment configuration.
+process.env.SESSION_SECRET = "test-only-session-secret";
+process.env.CHECK_IN_MINUTES = "15";
 
 // Identify the modules used by the Check-In API.
 const dbPath = require.resolve("../lib/db");
@@ -69,13 +73,30 @@ require.cache[dbPath] = {
 };
 
 // Load the API after replacing its database dependency.
-const handler = require("../api/reservations/checkin");
+const handler = require(apiPath);
 
-// Create simulated HTTP request and response objects.
+// Create simulated HTTP requests with JWT authentication.
 function createRequest(method, body = {}, user = null) {
-  return { method, body, user };
+  const headers = {};
+
+  if (user) {
+    const token = jwt.sign(
+      { userId: user.user_id },
+      process.env.SESSION_SECRET,
+      {
+        algorithm: "HS256",
+        expiresIn: "1h"
+      }
+    );
+
+    headers.cookie =
+      `mystudyspace_session=${encodeURIComponent(token)}`;
+  }
+
+  return { method, body, headers };
 }
 
+// Create a simulated HTTP response.
 function createResponse() {
   return {
     statusCode: 200,
@@ -157,18 +178,20 @@ test("Rejects duplicate check-ins", async () => {
 
   const res = createResponse();
 
-  await handler(
-    createRequest(
-      "POST",
-      { reservation_id: 123 },
-      { user_id: 10 }
-    ),
-    res
-  );
+  try {
+    await handler(
+      createRequest(
+        "POST",
+        { reservation_id: 123 },
+        { user_id: 10 }
+      ),
+      res
+    );
 
-  assert.equal(res.statusCode, 409);
-
-  existingCheckIn = false;
+    assert.equal(res.statusCode, 409);
+  } finally {
+    existingCheckIn = false;
+  }
 });
 
 // Test 6: Accept a valid check-in.
