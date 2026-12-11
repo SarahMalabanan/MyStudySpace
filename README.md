@@ -1,6 +1,6 @@
 ## Developer Guidelines and User Manual
 
-For detailed instructions on repository structure, local development, database configuration, software testing, adding new test cases, and continuous integration, please refer to the [MyStudySpace Developer Guidelines](Developer_Guidelines.pdf).
+For detailed instructions on repository structure, local development, database configuration, software testing, adding new test cases, and continuous integration, please refer to the [MyStudySpace Developer Guidelines](Developer%20Guidelines.pdf).
 
 For detailed instructions on how to access, navigate, and use MyStudySpace system, please refer to the [MyStudySpace User Manual](MyStudySpace_User_Manual.pdf). **Note**: The user manual is currently missing components and images as the system is still in development. A complete user manual will be updated and uploaded to the repository when the system is fully deployed for use. 
 
@@ -153,6 +153,6 @@ The deployed application currently requires access to the Kean University VPN.
 
 **Repository:** [GitHub - MyStudySpace](https://github.com/SarahMalabanan/MyStudySpace)
 
-**FOR FULL DEVELOPER GUIDELINES** [Click here to view the PDF](./Developer_Guidelines.pdf)
+**FOR FULL DEVELOPER GUIDELINES** [Click here to view the PDF](./Developer%20Guidelines.pdf)
 
 Developed as part of a software engineering course project.
