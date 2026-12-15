@@ -56,7 +56,7 @@ function validDate(value) {
     checked.getUTCDate() === day;
 }
 
-// Get the current date and hour in the library's timezone.
+// Get the current date and time in the library's timezone.
 function getLocalDateTime() {
   const parts = new Intl.DateTimeFormat('en-US', {
     timeZone: 'America/New_York',
@@ -64,6 +64,7 @@ function getLocalDateTime() {
     month: '2-digit',
     day: '2-digit',
     hour: '2-digit',
+    minute: '2-digit',
     hourCycle: 'h23'
   }).formatToParts(new Date());
 
@@ -73,13 +74,16 @@ function getLocalDateTime() {
 
   return {
     date: `${values.year}-${values.month}-${values.day}`,
-    hour: Number(values.hour)
+    minutes: Number(values.hour) * 60 + Number(values.minute)
   };
 }
 
-// Convert the reservation date and hour into MySQL DATETIME format.
-function mysqlDateTime(date, hour) {
-  return `${date} ${String(hour).padStart(2, '0')}:00:00`;
+// Convert minutes after midnight into MySQL DATETIME format.
+function mysqlDateTime(date, minutes) {
+  const hours = Math.floor(minutes / 60);
+  const remainingMinutes = minutes % 60;
+
+  return `${date} ${String(hours).padStart(2, '0')}:${String(remainingMinutes).padStart(2, '0')}:00`;
 }
 
 // Determine the weekday without relying on the server's local timezone.
@@ -198,31 +202,33 @@ return res.status(200).json(rows);
     }
   }
 
-  // POST: Validate and save a new account reservation.
-  const { roomId, date, startHour, endHour } = req.body || {};
+ // The frontend sends reservation times as minutes after midnight.
+const { roomId, date, startMinutes, endMinutes } = req.body || {};
 
-  const selectedRoomId = Number(roomId);
-  const start = Number(startHour);
-  const end = Number(endHour);
+const selectedRoomId = Number(roomId);
+const start = Number(startMinutes);
+const end = Number(endMinutes);
 
-  // Validate submitted values before querying MySQL.
-  if (
-    !Number.isSafeInteger(selectedRoomId) ||
-    selectedRoomId <= 0 ||
-    !validDate(date) ||
-    !Number.isInteger(start) ||
-    !Number.isInteger(end) ||
-    start < 8 ||
-    end > 23 ||
-    end <= start ||
-    end - start > 2
-  ) {
-    return sendError(
-      res,
-      400,
-      'Please select a valid room, date, and time.'
-    );
-  }
+// Validate submitted values before querying MySQL.
+if (
+  !Number.isSafeInteger(selectedRoomId) ||
+  selectedRoomId <= 0 ||
+  !validDate(date) ||
+  !Number.isInteger(start) ||
+  !Number.isInteger(end) ||
+  start < 8 * 60 ||
+  end > 23 * 60 ||
+  start % 30 !== 0 ||
+  end % 30 !== 0 ||
+  end <= start ||
+  ![60, 120].includes(end - start)
+) {
+  return sendError(
+    res,
+    400,
+    'Please select a valid room, date, and time.'
+  );
+}
 
   // Enforce the two-week advance booking policy.
 const now = getLocalDateTime();
@@ -243,7 +249,7 @@ if (daysAhead < 0 || daysAhead > 14) {
 }
 
 // Prevent reservations for times that have already started.
-if (date === now.date && start <= now.hour) {
+if (date === now.date && start <= now.minutes) {
   return sendError(
     res,
     400,
@@ -350,8 +356,8 @@ const [hoursRows] = await connection.query(
     if (
       opening === null ||
       closing === null ||
-      start * 60 < opening ||
-      end * 60 > closing
+      start < opening ||
+      end > closing
     ) {
       return sendError(
         res,

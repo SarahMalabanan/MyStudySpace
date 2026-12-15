@@ -167,3 +167,12 @@
 #account-info[hidden] {
   display: none !important;
 }
+
+.rules ol {
+    margin: 0;
+    padding-left: 1rem;
+}
+
+.rules li {
+    margin-bottom: .4rem;
+}
