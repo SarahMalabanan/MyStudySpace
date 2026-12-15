@@ -6,6 +6,7 @@
 require("dotenv").config({ path: ".env.local" });
 
 const pool = require("../../lib/db");
+const { NO_SHOW_MINUTES } = require("../../lib/noShow");
 
 // Notifications are OPTIONAL. If a package (resend, luxon, twilio) isn't
 // installed or an API key is missing, the require below fails. Catching it
@@ -108,6 +109,20 @@ module.exports = async function handler(req, res) {
 
       const startTime = toSqlDateTime(date, startMinutes);
       const endTime = toSqlDateTime(date, endMinutes);
+
+      // Release reservations that missed the 10-minute check-in window.
+      await pool.query(
+        `UPDATE reservations r
+        SET r.status = 'no_show'
+        WHERE r.status = 'confirmed'
+          AND r.start_time < DATE_SUB(NOW(), INTERVAL ? MINUTE)
+          AND NOT EXISTS (
+            SELECT 1
+            FROM check_ins ci
+            WHERE ci.reservation_id = r.reservation_id
+          )`,
+        [NO_SHOW_MINUTES]
+      );
 
       const [rows] = await pool.query(
         `SELECT DISTINCT room_id
